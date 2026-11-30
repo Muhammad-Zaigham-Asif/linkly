@@ -1,0 +1,3 @@
+# JMESPath queries passed to the AWS CLI use backticks inside single quotes on purpose
+# (they are literals for --query, not shell expansions), so SC2016 is a false positive here.
+disable=SC2016

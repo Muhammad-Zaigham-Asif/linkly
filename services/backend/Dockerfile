@@ -15,7 +15,11 @@ WORKDIR /app
 
 # npm/yarn are not needed at runtime; removing them shrinks the attack surface
 # (and the number of findings Trivy has to report).
-RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx \
+# Also pull in Alpine security fixes released after the base image was built,
+# so Trivy (stage 10) does not fail on already-fixed OS CVEs.
+# hadolint ignore=DL3017,DL3018
+RUN apk upgrade --no-cache \
+    && rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx \
     /opt/yarn* /usr/local/bin/yarn /usr/local/bin/yarnpkg
 
 COPY --from=deps --chown=node:node /app/node_modules ./node_modules
@@ -27,6 +31,6 @@ USER node
 EXPOSE 3000
 
 HEALTHCHECK --interval=30s --timeout=3s --start-period=20s --retries=3 \
-    CMD wget -qO- http://127.0.0.1:3000/api/health || exit 1
+    CMD ["wget", "-qO-", "http://127.0.0.1:3000/api/health"]
 
 CMD ["node", "src/index.js"]
