@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
 # ---- Stage 1: build the static bundle -----------------------------------------
-FROM node:24.11.1-alpine3.22 AS build
+FROM node:26.3.0-alpine3.22 AS build
 ARG APP_VERSION=dev
 WORKDIR /app
 COPY scripts ./scripts
