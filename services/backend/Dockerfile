@@ -1,14 +1,14 @@
 # syntax=docker/dockerfile:1
 
 # ---- Stage 1: install production dependencies only ----------------------------
-FROM node:24.11.1-alpine3.22 AS deps
+FROM node:26.3.0-alpine3.22 AS deps
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund \
     && npm cache clean --force
 
 # ---- Stage 2: minimal runtime image -------------------------------------------
-FROM node:24.11.1-alpine3.22 AS runtime
+FROM node:26.3.0-alpine3.22 AS runtime
 ENV NODE_ENV=production \
     PORT=3000
 WORKDIR /app
