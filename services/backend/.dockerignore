@@ -1,0 +1,11 @@
+node_modules
+coverage
+tests
+jest.config.js
+npm-debug.log*
+.env
+.env.*
+*.md
+Dockerfile
+.dockerignore
+.git

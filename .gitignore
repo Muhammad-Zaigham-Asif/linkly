@@ -1,0 +1,22 @@
+# dependencies & build output
+node_modules/
+coverage/
+dist/
+
+# local secrets / env - never commit
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+secrets/
+
+# generated evidence & logs
+*.log
+loadtest/summary-*.json
+chaos-*.log
+
+# editors / OS
+.DS_Store
+.idea/
+.vscode/

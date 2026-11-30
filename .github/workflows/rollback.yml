@@ -1,0 +1,78 @@
+# Manual rollback (or manual deploy of any existing image) - takes an image tag as input.
+# Also how a single service is deployed independently of the other.
+name: Manual rollback
+
+on:
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: 'Existing image tag in ECR to roll back to (e.g. v1.0.42 or a commit SHA)'
+        required: true
+        type: string
+      service:
+        description: 'Which service to roll back'
+        required: true
+        default: all
+        type: choice
+        options: [all, backend, frontend]
+
+permissions:
+  contents: read
+
+jobs:
+  rollback:
+    name: 'Roll back ${{ inputs.service }} to ${{ inputs.image_tag }}'
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: ${{ vars.ALB_URL }}
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate input
+        env:
+          TAG: ${{ inputs.image_tag }}
+        run: |
+          if [[ ! "$TAG" =~ ^[A-Za-z0-9._-]{1,128}$ ]]; then
+            echo "::error::Invalid image tag '$TAG'"
+            exit 1
+          fi
+
+      - name: Assume deploy role via OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.DEPLOY_ROLE_ARN }}
+          role-session-name: linkly-rollback-${{ github.run_id }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Verify the tag exists in ECR
+        env:
+          TAG: ${{ inputs.image_tag }}
+          SERVICE: ${{ inputs.service }}
+        run: |
+          services=("$SERVICE"); [ "$SERVICE" = all ] && services=(backend frontend)
+          for svc in "${services[@]}"; do
+            aws ecr describe-images --repository-name "linkly-${svc}" --image-ids imageTag="$TAG" \
+              --query 'imageDetails[0].[imageTags,imagePushedAt]' --output text
+          done
+
+      - name: Roll back (rolling instance refresh + smoke test)
+        env:
+          TAG: ${{ inputs.image_tag }}
+          SERVICE: ${{ inputs.service }}
+          ASG_NAME: ${{ vars.ASG_NAME }}
+          ALB_URL: ${{ vars.ALB_URL }}
+        run: |
+          args=(--no-auto-rollback)
+          case "$SERVICE" in
+            all) args+=(--frontend-tag "$TAG" --backend-tag "$TAG") ;;
+            backend) args+=(--backend-tag "$TAG") ;;
+            frontend) args+=(--frontend-tag "$TAG") ;;
+          esac
+          ./scripts/deploy.sh "${args[@]}"

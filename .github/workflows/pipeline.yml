@@ -1,0 +1,338 @@
+# Linkly DevSecOps pipeline - the 12 required stages, in order.
+#
+#   Stages 1-10 run on every push and every pull request.
+#   Stages 11-12 run only on a push to main (i.e. a merged PR).
+#   Every stage is its own job and `needs` the previous one, so a failing stage
+#   stops everything after it. Stages 1-10 are required status checks on main
+#   (see scripts/setup-branch-protection.sh), so a red stage blocks the merge.
+name: DevSecOps pipeline
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: pipeline-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  NODE_VERSION: '24'
+  GITLEAKS_VERSION: '8.28.0'
+  AWS_REGION: ${{ vars.AWS_REGION }}
+
+jobs:
+  # ---------------------------------------------------------------- stage 1
+  commit:
+    name: '1. Code commit'
+    runs-on: ubuntu-latest
+    outputs:
+      semver: ${{ steps.version.outputs.semver }}
+      sha: ${{ steps.version.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Enforce branch naming strategy on pull requests
+        if: github.event_name == 'pull_request'
+        env:
+          HEAD_REF: ${{ github.head_ref }}
+        run: |
+          if [[ ! "$HEAD_REF" =~ ^(feature|fix|hotfix|chore|docs|ci|infra|dependabot)/.+ ]]; then
+            echo "::error::Branch '$HEAD_REF' does not follow the branching strategy (feature/*, fix/*, hotfix/*, chore/*, docs/*, ci/*, infra/*)."
+            exit 1
+          fi
+      - name: Compute image version
+        id: version
+        run: |
+          semver="v$(tr -d '[:space:]' < VERSION).${{ github.run_number }}"
+          echo "semver=${semver}" >> "$GITHUB_OUTPUT"
+          echo "sha=${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+          echo "### Release ${semver} (${GITHUB_SHA::7})" >> "$GITHUB_STEP_SUMMARY"
+
+  # ---------------------------------------------------------------- stage 2
+  secret-scan:
+    name: '2. Secret scanning (Gitleaks)'
+    needs: commit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # full history - every commit is scanned
+      - name: Install Gitleaks ${{ env.GITLEAKS_VERSION }}
+        run: |
+          curl -sSfL -o gitleaks.tar.gz \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          tar -xzf gitleaks.tar.gz gitleaks
+          sudo install -m 0755 gitleaks /usr/local/bin/gitleaks
+          rm -f gitleaks gitleaks.tar.gz
+      - name: Scan the full git history
+        run: gitleaks git --config .gitleaks.toml --redact --verbose --exit-code 1 .
+
+  # ---------------------------------------------------------------- stage 3
+  lint:
+    name: '3. Linting (ESLint)'
+    needs: secret-scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: npm ci
+      - name: ESLint (JavaScript)
+        run: npx eslint . --max-warnings 0
+      - name: ShellCheck (all shell scripts)
+        run: shellcheck -x scripts/*.sh infra/*.sh
+
+  # ---------------------------------------------------------------- stage 4
+  format:
+    name: '4. Format check (Prettier)'
+    needs: lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: npm ci
+      - run: npx prettier --check .
+
+  # ---------------------------------------------------------------- stage 5
+  dockerfile-lint:
+    name: '5. Dockerfile lint (Hadolint)'
+    needs: format
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Hadolint backend
+        uses: hadolint/hadolint-action@v3.1.0
+        with:
+          dockerfile: services/backend/Dockerfile
+          failure-threshold: warning
+      - name: Hadolint frontend
+        uses: hadolint/hadolint-action@v3.1.0
+        with:
+          dockerfile: services/frontend/Dockerfile
+          failure-threshold: warning
+
+  # ---------------------------------------------------------------- stage 6
+  unit-tests:
+    name: '6. Unit tests (Jest + coverage)'
+    needs: dockerfile-lint
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        service: [backend, frontend]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: services/${{ matrix.service }}/package-lock.json
+      - name: Install
+        working-directory: services/${{ matrix.service }}
+        run: npm ci
+      - name: Test with coverage (thresholds enforced in jest.config.js)
+        working-directory: services/${{ matrix.service }}
+        run: npm test -- --ci
+      - name: Coverage summary
+        if: always()
+        working-directory: services/${{ matrix.service }}
+        run: |
+          if [ -f coverage/coverage-summary.json ]; then
+            node -e "const s=require('./coverage/coverage-summary.json').total;console.log('| ${{ matrix.service }} | lines '+s.lines.pct+'% | branches '+s.branches.pct+'% |')" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: coverage-${{ matrix.service }}
+          path: services/${{ matrix.service }}/coverage/lcov.info
+          retention-days: 7
+
+  # ---------------------------------------------------------------- stage 7
+  static-analysis:
+    name: '7. Static analysis (SonarCloud)'
+    needs: unit-tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # Sonar needs history for new-code detection and blame
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: coverage-*
+          path: coverage-reports
+      - name: Place coverage reports where sonar-project.properties expects them
+        run: |
+          mkdir -p services/backend/coverage services/frontend/coverage
+          cp coverage-reports/coverage-backend/lcov.info services/backend/coverage/lcov.info
+          cp coverage-reports/coverage-frontend/lcov.info services/frontend/coverage/lcov.info
+      - name: SonarCloud scan + wait for quality gate
+        uses: SonarSource/sonarqube-scan-action@v5
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        with:
+          args: >
+            -Dsonar.host.url=https://sonarcloud.io
+            -Dsonar.organization=${{ vars.SONAR_ORGANIZATION }}
+            -Dsonar.projectKey=${{ vars.SONAR_PROJECT_KEY }}
+            -Dsonar.qualitygate.wait=true
+            -Dsonar.qualitygate.timeout=300
+
+  # ---------------------------------------------------------------- stage 8
+  dependency-scan:
+    name: '8. Dependency scan (Snyk)'
+    needs: static-analysis
+    runs-on: ubuntu-latest
+    env:
+      SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Install Snyk CLI
+        run: npm install --global snyk@1
+      - name: Fail on high or critical vulnerabilities (all npm projects)
+        run: snyk test --all-projects --severity-threshold=high --detection-depth=3
+      - name: Record a snapshot in the Snyk dashboard (main only)
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        run: snyk monitor --all-projects --detection-depth=3
+
+  # ---------------------------------------------------------------- stage 9
+  build-image:
+    name: '9. Build image (${{ matrix.service }})'
+    needs: [commit, dependency-scan]
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        service: [backend, frontend]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Docker multi-stage build
+        env:
+          SERVICE: ${{ matrix.service }}
+          SEMVER: ${{ needs.commit.outputs.semver }}
+        run: |
+          docker build \
+            --build-arg APP_VERSION="${SEMVER}" \
+            --label org.opencontainers.image.revision="${GITHUB_SHA}" \
+            --label org.opencontainers.image.version="${SEMVER}" \
+            --label org.opencontainers.image.source="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
+            -t "linkly-${SERVICE}:${GITHUB_SHA}" \
+            "services/${SERVICE}"
+          docker image ls "linkly-${SERVICE}"
+          docker save -o "/tmp/linkly-${SERVICE}.tar" "linkly-${SERVICE}:${GITHUB_SHA}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: image-${{ matrix.service }}
+          path: /tmp/linkly-${{ matrix.service }}.tar
+          retention-days: 3
+
+  # ---------------------------------------------------------------- stage 10
+  image-scan:
+    name: '10. Image scan (Trivy, ${{ matrix.service }})'
+    needs: build-image
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        service: [backend, frontend]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: image-${{ matrix.service }}
+          path: /tmp
+      - name: Trivy - fail on HIGH/CRITICAL
+        uses: aquasecurity/trivy-action@0.33.1
+        with:
+          input: /tmp/linkly-${{ matrix.service }}.tar
+          severity: HIGH,CRITICAL
+          vuln-type: os,library
+          exit-code: '1'
+          format: table
+          trivyignores: .trivyignore
+
+  # ---------------------------------------------------------------- stage 11
+  push-image:
+    name: '11. Push image to ECR (${{ matrix.service }})'
+    needs: [commit, image-scan]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # GitHub OIDC -> AWS STS, no long-lived keys
+    strategy:
+      matrix:
+        service: [backend, frontend]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: image-${{ matrix.service }}
+          path: /tmp
+      - name: Assume CI role via OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.CI_ROLE_ARN }}
+          role-session-name: linkly-ci-${{ github.run_id }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: Log in to Amazon ECR
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+      - name: Tag with commit SHA + semantic version and push the scanned image
+        env:
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+          SERVICE: ${{ matrix.service }}
+          SEMVER: ${{ needs.commit.outputs.semver }}
+        run: |
+          docker load -i "/tmp/linkly-${SERVICE}.tar"
+          repo="${REGISTRY}/linkly-${SERVICE}"
+          for tag in "${GITHUB_SHA}" "${SEMVER}"; do
+            # Tags are immutable in ECR: re-runs skip tags that already exist.
+            if aws ecr describe-images --repository-name "linkly-${SERVICE}" --image-ids imageTag="${tag}" >/dev/null 2>&1; then
+              echo "${repo}:${tag} already exists - skipping"
+              continue
+            fi
+            docker tag "linkly-${SERVICE}:${GITHUB_SHA}" "${repo}:${tag}"
+            docker push "${repo}:${tag}"
+          done
+          echo "Pushed \`${repo}:${SEMVER}\` and \`:${GITHUB_SHA::7}…\`" >> "$GITHUB_STEP_SUMMARY"
+
+  # ---------------------------------------------------------------- stage 12
+  deploy:
+    name: '12. Rolling deploy (ASG instance refresh) + smoke test'
+    needs: [commit, push-image]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: ${{ vars.ALB_URL }}
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Assume deploy role via OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.DEPLOY_ROLE_ARN }}
+          role-session-name: linkly-deploy-${{ github.run_id }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: Deploy (auto-rollback to the previous image tag if the smoke test fails)
+        env:
+          ASG_NAME: ${{ vars.ASG_NAME }}
+          ALB_URL: ${{ vars.ALB_URL }}
+          SEMVER: ${{ needs.commit.outputs.semver }}
+        run: ./scripts/deploy.sh --frontend-tag "${SEMVER}" --backend-tag "${SEMVER}"

@@ -1,0 +1,6 @@
+# Trivy ignore list - stage 10 fails on any HIGH or CRITICAL vulnerability.
+#
+# Rule for this file: a CVE may only be listed here if it has NO fixed version
+# available AND it is documented in SECURITY.md (table "Accepted findings") with
+# the reason it does not affect Linkly and a review date. One CVE ID per line:
+# CVE-2099-00000   # see SECURITY.md, review by 2027-01-31

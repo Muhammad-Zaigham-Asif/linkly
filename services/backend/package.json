@@ -1,0 +1,24 @@
+{
+  "name": "linkly-backend",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Linkly URL shortener - backend REST API",
+  "main": "src/index.js",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "node --watch src/index.js",
+    "test": "jest --coverage"
+  },
+  "dependencies": {
+    "express": "^5.1.0",
+    "pg": "^8.16.3"
+  },
+  "devDependencies": {
+    "jest": "^30.2.0",
+    "supertest": "^7.1.4"
+  }
+}

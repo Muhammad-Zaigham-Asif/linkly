@@ -1,0 +1,12 @@
+# Gitleaks configuration: the full default rule set, nothing disabled.
+# Stage 2 of the pipeline runs: gitleaks git --config .gitleaks.toml --redact --exit-code 1 .
+title = "linkly gitleaks config"
+
+[extend]
+useDefault = true
+
+# Only lockfiles are allowlisted: they contain integrity hashes (sha512-...) that
+# look like high-entropy secrets but are public package checksums.
+[[allowlists]]
+description = "npm lockfile integrity hashes"
+paths = ['''(^|/)package-lock\.json$''']

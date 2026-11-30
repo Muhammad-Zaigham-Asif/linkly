@@ -1,0 +1,59 @@
+# Local development stack - run everything with ONE command:
+#   docker compose up --build
+# Then open http://localhost:8080
+#
+# Service discovery: Compose puts all services on one bridge network with built-in
+# DNS, so the frontend reaches the API at http://backend:3000 and the API reaches
+# Postgres at db:5432. In AWS the ALB does the same path routing (/api/*, /r/*).
+name: linkly
+
+services:
+  db:
+    image: postgres:17.6-alpine3.22
+    environment:
+      POSTGRES_DB: linkly
+      POSTGRES_USER: linkly
+      # Local-only throwaway value; override with an untracked .env file if you like.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local-dev-only}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U linkly -d linkly']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  backend:
+    build:
+      context: ./services/backend
+    image: linkly-backend:local
+    environment:
+      PORT: '3000'
+      APP_VERSION: local
+      PGHOST: db
+      PGPORT: '5432'
+      PGDATABASE: linkly
+      PGUSER: linkly
+      PGPASSWORD: ${POSTGRES_PASSWORD:-local-dev-only}
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - '3000:3000'
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./services/frontend
+      args:
+        APP_VERSION: local
+    image: linkly-frontend:local
+    depends_on:
+      - backend
+    ports:
+      - '8080:8080'
+    restart: unless-stopped
+
+volumes:
+  db-data:

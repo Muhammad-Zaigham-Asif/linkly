@@ -1,0 +1,46 @@
+# Dependabot runs alongside Snyk: it opens PRs for outdated / vulnerable
+# dependencies, which then go through the full pipeline like any other change.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /services/backend
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    labels: [dependencies, backend]
+    groups:
+      backend-minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: npm
+    directory: /services/frontend
+    schedule:
+      interval: weekly
+    labels: [dependencies, frontend]
+
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    labels: [dependencies, tooling]
+    groups:
+      tooling:
+        patterns: ['*']
+
+  - package-ecosystem: docker
+    directory: /services/backend
+    schedule:
+      interval: weekly
+    labels: [dependencies, docker]
+
+  - package-ecosystem: docker
+    directory: /services/frontend
+    schedule:
+      interval: weekly
+    labels: [dependencies, docker]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    labels: [dependencies, ci]

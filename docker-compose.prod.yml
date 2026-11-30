@@ -1,0 +1,53 @@
+# Production variant of docker-compose.yml, run on every EC2 instance in the
+# Auto Scaling Group. infra/deploy-infra.sh embeds this exact file in the launch
+# template, and the instance bootstrap writes the .env file it needs:
+#   ECR_REGISTRY, FRONTEND_TAG, BACKEND_TAG (from SSM Parameter Store),
+#   DB_HOST, DB_PORT, DB_NAME, AWS_REGION, INSTANCE_ID
+# and ./secrets/db.json (from AWS Secrets Manager) + ./certs/rds-ca.pem.
+#
+# Differences from local: images come from ECR (no build), Postgres is Amazon RDS
+# (no db container), logs go to CloudWatch Logs, DB traffic uses TLS.
+name: linkly
+
+services:
+  backend:
+    image: ${ECR_REGISTRY}/linkly-backend:${BACKEND_TAG}
+    restart: unless-stopped
+    environment:
+      PORT: '3000'
+      NODE_ENV: production
+      APP_VERSION: ${BACKEND_TAG}
+      PGHOST: ${DB_HOST}
+      PGPORT: ${DB_PORT}
+      PGDATABASE: ${DB_NAME}
+      DB_SECRET_FILE: /run/secrets/db_credentials
+      DB_SSL: 'true'
+      DB_SSL_CA_FILE: /certs/rds-ca.pem
+    secrets:
+      - db_credentials
+    volumes:
+      - ./certs/rds-ca.pem:/certs/rds-ca.pem:ro
+    ports:
+      - '3000:3000'
+    logging:
+      driver: awslogs
+      options:
+        awslogs-region: ${AWS_REGION}
+        awslogs-group: /linkly/backend
+        awslogs-stream: ${INSTANCE_ID}-backend
+
+  frontend:
+    image: ${ECR_REGISTRY}/linkly-frontend:${FRONTEND_TAG}
+    restart: unless-stopped
+    ports:
+      - '8080:8080'
+    logging:
+      driver: awslogs
+      options:
+        awslogs-region: ${AWS_REGION}
+        awslogs-group: /linkly/frontend
+        awslogs-stream: ${INSTANCE_ID}-frontend
+
+secrets:
+  db_credentials:
+    file: ./secrets/db.json

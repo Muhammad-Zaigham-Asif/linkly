@@ -1,0 +1,10 @@
+# Code owners are requested for review automatically on matching paths.
+# Uncomment and put your group members' GitHub usernames (with a leading @) in
+# place of the role names below. Branch protection already requires 1 approval.
+#
+# *                    all-members
+# /services/backend/   backend-owner
+# /services/frontend/  frontend-owner
+# /.github/            pipeline-owner
+# /infra/              infra-owner
+# /scripts/            infra-owner

@@ -1,0 +1,20 @@
+{
+  "name": "linkly",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Linkly - a small URL shortener delivered through a 12-stage DevSecOps pipeline on AWS",
+  "license": "MIT",
+  "scripts": {
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "npm --prefix services/backend test && npm --prefix services/frontend test",
+    "install:all": "npm ci && npm --prefix services/backend ci && npm --prefix services/frontend ci"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.1",
+    "eslint": "^9.39.1",
+    "globals": "^16.5.0",
+    "prettier": "^3.6.2"
+  }
+}
