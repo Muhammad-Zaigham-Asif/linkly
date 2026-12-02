@@ -23,6 +23,7 @@ jobs:
   rollback:
     name: 'Roll back ${{ inputs.service }} to ${{ inputs.image_tag }}'
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     environment:
       name: production
       url: ${{ vars.ALB_URL }}
