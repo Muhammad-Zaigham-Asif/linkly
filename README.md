@@ -1,6 +1,14 @@
 # Linkly – DevSecOps final project
 
-**Group members:** Muhammad Zaigham Asif (23L-3058) · Azaan Ali (23L-3068) · Rana Danyal Mudassar (23L-3057) · Muhammad Armgan (23L-3076) · Rana Abdul Hannan (23L-3106)
+**Group 10** · FAST-NUCES Lahore · DevOps final project
+
+| Member | Roll number | Owns |
+|---|---|---|
+| Muhammad Zaigham Asif | 23L-3058 | Application (backend + frontend), tests |
+| Azaan Ali | 23L-3068 | Containers + Compose |
+| Rana Danyal Mudassar | 23L-3057 | Pipeline + security scanners |
+| Muhammad Armgan | 23L-3076 | AWS infrastructure (CloudFormation, networking, OIDC) |
+| Rana Abdul Hannan | 23L-3106 | Monitoring, incident drill, docs |
 
 Linkly is a small URL shortener. You paste a long URL, get a short `/r/<code>` link, and the app counts clicks. The app is kept deliberately small. The interesting part is everything around it: a 12-stage DevSecOps pipeline, containerised microservices, and a highly available, auto-scaling, monitored deployment on AWS with no long-lived AWS keys.
 
@@ -8,7 +16,7 @@ Linkly is a small URL shortener. You paste a long URL, get a short `/r/<code>` l
 
 | | |
 |---|---|
-| **Live link** | `http://<ALB DNS name>` – printed by `infra/deploy-infra.sh`, also stored in the repo variable `ALB_URL` |
+| **Live link** | **http://linkly-alb-313455145.ap-southeast-2.elb.amazonaws.com** (ap-southeast-2). Health: `/healthz`, `/api/health`, `/api/ready`. Printed by `infra/deploy-infra.sh` and stored in the repo variable `ALB_URL` |
 | **Services** | `frontend` (static UI, nginx-unprivileged, port 8080) · `backend` (Node.js 24 / Express 5 REST API, port 3000) |
 | **Data layer** | PostgreSQL 17 (Docker locally, Amazon RDS in AWS) |
 | **CI/CD** | GitHub Actions: `.github/workflows/pipeline.yml` (stages 1-12), `.github/workflows/rollback.yml` |
@@ -38,7 +46,7 @@ More documents: [Network design](docs/network-design.md) · [Runbook](docs/runbo
 
 ## Live run (30 Nov 2026, ap-southeast-2)
 
-The stack was deployed end to end from AWS CloudShell, exercised, then torn down. Screenshots are in the report (GroupX doc).
+The stack was deployed end to end from AWS CloudShell, exercised, then torn down. Screenshots are in the report (`Group10.pdf`, Figures 5-31).
 
 | Check | Result |
 |---|---|
@@ -48,6 +56,18 @@ The stack was deployed end to end from AWS CloudShell, exercised, then torn down
 | Fix v1.0.3 + regression test | Deployed, smoke test PASS |
 | Instance terminated under traffic | **0 failed requests**; replacement healthy behind the ALB 2.5 min later |
 | k6 load test (25 VUs, 9 min) | 65,355 requests, 0.00 % failed, p95 6.76 ms; ASG **scaled out 2 → 4** at 08:18:48 UTC, then back in to 2 |
+
+## Live deployment for grading (2 Dec 2026)
+
+The stack was rebuilt with `infra/deploy-infra.sh` and is left running for grading.
+
+| Check | Result |
+|---|---|
+| Pipeline run #35 on `main` | **All 12 stages green**, release `v1.0.35` pushed to ECR and rolled out (report Figure 2) |
+| `GET /api/ready` | `{"status":"ready","service":"backend","version":"v1.0.35"}` |
+| Security gate blocking a PR | PR #9 (`lodash 4.17.20`) failed stage 8 (Snyk); merge blocked by branch protection (Figure 3) |
+| Branch protection on `main` | PR + 1 approval, 13 required checks, up-to-date branch, resolved conversations (Figure 4) |
+| OIDC incident | GitHub switched to an immutable-ID `sub` claim; roles now trust both forms ([docs/oidc-trust.md](docs/oidc-trust.md)) |
 
 ## 1. Repository layout
 
@@ -137,6 +157,7 @@ Prerequisites: AWS CLI v2 configured with an **admin** profile for the one-time 
 ```bash
 export AWS_REGION=us-east-1
 export GITHUB_REPOSITORY=<owner>/<repo>        # exactly as on GitHub
+export GITHUB_REPOSITORY_IDS=<owner>@<id>/<repo>@<id>   # optional; looked up with gh if unset (docs/oidc-trust.md)
 export ALERT_EMAIL=<group-email@example.com>   # alarms + budget alerts
 infra/deploy-infra.sh                          # ~15-20 min on the first run
 ```
@@ -264,4 +285,4 @@ The live link must work during grading, so **scale up and leave it running** unt
 
 ## 13. Team and branching strategy
 
-See [CONTRIBUTING.md](CONTRIBUTING.md): trunk-based with short-lived `feature/*` branches, PRs into a protected `main`, and at least one reviewer from the group. Fill in the ownership table there and in the report.
+See [CONTRIBUTING.md](CONTRIBUTING.md): trunk-based with short-lived `feature/*` branches, PRs into a protected `main`, and at least one reviewer from the group. Each member owns one area (table at the top, and in CONTRIBUTING.md) and reviews the next member's pull requests.
