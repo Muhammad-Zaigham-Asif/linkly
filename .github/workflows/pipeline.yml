@@ -113,12 +113,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Hadolint backend
-        uses: hadolint/hadolint-action@v3.1.0
+        uses: hadolint/hadolint-action@v3.5.0
         with:
           dockerfile: services/backend/Dockerfile
           failure-threshold: warning
       - name: Hadolint frontend
-        uses: hadolint/hadolint-action@v3.1.0
+        uses: hadolint/hadolint-action@v3.5.0
         with:
           dockerfile: services/frontend/Dockerfile
           failure-threshold: warning
