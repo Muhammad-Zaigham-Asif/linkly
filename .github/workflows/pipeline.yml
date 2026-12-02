@@ -253,7 +253,7 @@ jobs:
           name: image-${{ matrix.service }}
           path: /tmp
       - name: Trivy - fail on HIGH/CRITICAL
-        uses: aquasecurity/trivy-action@0.33.1
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           input: /tmp/linkly-${{ matrix.service }}.tar
           severity: HIGH,CRITICAL
