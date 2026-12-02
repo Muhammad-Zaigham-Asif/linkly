@@ -2,7 +2,7 @@
 
 ## Reporting a vulnerability
 
-Please do not open a public issue. Email the group at l233058@lhr.nu.edu.pk with the details. We aim to acknowledge reports within 3 working days.
+Please do not open a public issue. Email Group 10 at l233058@lhr.nu.edu.pk (copy l233057@lhr.nu.edu.pk, security owner) with the details. We aim to acknowledge reports within 3 working days.
 
 ## How security is enforced
 
@@ -28,7 +28,9 @@ Lowering a threshold, disabling a scanner, or adding `continue-on-error` to a se
 
 | ID / rule | Tool | Component | Severity | Why it is accepted | Accepted by | Review by |
 |---|---|---|---|---|---|---|
-| _none yet_ | | | | | | |
+| _none_ | | | | | | |
+
+No finding has been accepted. Every HIGH or CRITICAL result so far was fixed (see below), and `.trivyignore` contains no IDs.
 
 ## Reviewed SonarCloud hotspots
 
@@ -37,7 +39,24 @@ Lowering a threshold, disabling a scanner, or adding `continue-on-error` to a se
 | Open redirect (`javascript:S5146`-style) | `services/backend/src/app.js` `GET /r/:code` | Safe | Redirecting to a user-supplied URL is the product's purpose. Targets are validated at creation: absolute `http`/`https` only, no credentials in the URL, ≤ 2048 chars. `javascript:`, `data:` and `file:` are rejected. |
 | HTTP (clear-text) listener | ALB in `infra/cloudformation/app.yml` | Accepted for the course | No domain or certificate is available. With a domain: add an ACM certificate, an HTTPS :443 listener, and redirect :80 → :443. |
 
-_Add your group's actual hotspot decisions here after the first SonarCloud analysis._
+## Findings fixed during the project
+
+Owner: Rana Danyal Mudassar (23L-3057), pipeline and security scanners.
+
+| Date | Stage / tool | Finding | Fix |
+|---|---|---|---|
+| 2 Dec 2026 | 10, Trivy | HIGH OS CVEs in the pinned Alpine base images, already fixed upstream | `apk upgrade --no-cache` in both runtime stages (commit `e4d961a`) |
+| 2 Dec 2026 | 3, ShellCheck | SC2016 false positives on intentional single-quoted `jq`/AWS CLI expressions | `.shellcheckrc` disables only SC2016, with the reason documented (commit `def2af3`) |
+| 2 Dec 2026 | 5, Hadolint | DL3025: `HEALTHCHECK` in shell form | exec-form `HEALTHCHECK` in both Dockerfiles (commit `def2af3`) |
+| 2 Dec 2026 | 10, Trivy | `aquasecurity/trivy-action@0.33.1` tag no longer resolvable | merged Dependabot PR #5 (`trivy-action@0.36.0`) |
+| 2 Dec 2026 | 8, Snyk | demo PR #9 adds `lodash 4.17.20` (high: command injection, CVE-2021-23337) | **blocked by stage 8 and branch protection**; the PR was not merged (report Figure 3) |
+| 2 Dec 2026 | 11, OIDC | `AccessDenied`: GitHub switched to an immutable-ID `sub` claim | roles trust both subject forms, no wildcard; see [docs/oidc-trust.md](docs/oidc-trust.md) |
+
+## Pipeline hardening
+
+- Every job has `timeout-minutes`, so a hung scanner cannot hold a runner for six hours.
+- Workflow-level `permissions: contents: read`; only stages 11-12 get `id-token: write`.
+- Stages 1-10 (13 check runs) are required on `main`, with 1 approving review, stale-review dismissal, an up-to-date branch and resolved conversations.
 
 ## Secrets management
 
