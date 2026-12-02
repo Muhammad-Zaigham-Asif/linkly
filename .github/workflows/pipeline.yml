@@ -177,7 +177,7 @@ jobs:
           cp coverage-reports/coverage-backend/lcov.info services/backend/coverage/lcov.info
           cp coverage-reports/coverage-frontend/lcov.info services/frontend/coverage/lcov.info
       - name: SonarCloud scan + wait for quality gate
-        uses: SonarSource/sonarqube-scan-action@v5
+        uses: SonarSource/sonarqube-scan-action@v8
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
         with:
