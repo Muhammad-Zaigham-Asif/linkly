@@ -1,0 +1,235 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  Linkly foundation - ECR repositories (immutable tags), GitHub OIDC provider,
+  least-privilege IAM roles for CI (image push) and deployment, and an AWS Budget.
+  Deployed once by infra/deploy-infra.sh before the application stack.
+
+Parameters:
+  Project:
+    Type: String
+    Default: linkly
+    AllowedPattern: '[a-z][a-z0-9-]{2,20}'
+  GitHubRepository:
+    Type: String
+    Description: owner/repo that is allowed to assume the roles via OIDC (e.g. my-org/linkly)
+    AllowedPattern: '[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+'
+  GitHubRepositoryIds:
+    Type: String
+    Default: ''
+    Description: >-
+      Optional owner@ownerId/repo@repoId form of the repository. GitHub now puts this
+      immutable-ID form in the OIDC sub claim for some repositories (seen in CloudTrail
+      as e.g. repo:octo@123/linkly@456:ref:refs/heads/main). Both forms are trusted.
+    AllowedPattern: '([A-Za-z0-9_.-]+@[0-9]+/[A-Za-z0-9_.-]+@[0-9]+)?'
+  CreateOidcProvider:
+    Type: String
+    AllowedValues: ['true', 'false']
+    Default: 'true'
+    Description: false if the account already has token.actions.githubusercontent.com
+  BudgetEmail:
+    Type: String
+    Description: Address that receives AWS Budget alerts
+  MonthlyBudgetUsd:
+    Type: Number
+    Default: 20
+
+Conditions:
+  ShouldCreateOidcProvider: !Equals [!Ref CreateOidcProvider, 'true']
+  HasRepositoryIds: !Not [!Equals [!Ref GitHubRepositoryIds, '']]
+
+Resources:
+  # ------------------------------------------------------------------ OIDC
+  GitHubOidcProvider:
+    Type: AWS::IAM::OIDCProvider
+    Condition: ShouldCreateOidcProvider
+    Properties:
+      Url: https://token.actions.githubusercontent.com
+      ClientIdList: [sts.amazonaws.com]
+      ThumbprintList: [6938fd4d98bab03faadb97b34396831e3780aea1]
+
+  # ------------------------------------------------------------------ ECR
+  BackendRepository:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: !Sub '${Project}-backend'
+      ImageTagMutability: IMMUTABLE
+      EmptyOnDelete: true
+      ImageScanningConfiguration:
+        ScanOnPush: true
+      EncryptionConfiguration:
+        EncryptionType: AES256
+      LifecyclePolicy:
+        LifecyclePolicyText: |
+          {"rules":[{"rulePriority":1,"description":"keep the 30 most recent images",
+            "selection":{"tagStatus":"any","countType":"imageCountMoreThan","countNumber":30},
+            "action":{"type":"expire"}}]}
+
+  FrontendRepository:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: !Sub '${Project}-frontend'
+      ImageTagMutability: IMMUTABLE
+      EmptyOnDelete: true
+      ImageScanningConfiguration:
+        ScanOnPush: true
+      EncryptionConfiguration:
+        EncryptionType: AES256
+      LifecyclePolicy:
+        LifecyclePolicyText: |
+          {"rules":[{"rulePriority":1,"description":"keep the 30 most recent images",
+            "selection":{"tagStatus":"any","countType":"imageCountMoreThan","countNumber":30},
+            "action":{"type":"expire"}}]}
+
+  # ------------------------------------------------------------------ IAM: CI role
+  # Assumed by pipeline stage 11 (push) - only from the main branch of this repo.
+  CiRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub '${Project}-github-ci'
+      Description: GitHub Actions (main branch) - push images to ECR only
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: !If
+                - ShouldCreateOidcProvider
+                - !Ref GitHubOidcProvider
+                - !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com'
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+                token.actions.githubusercontent.com:sub: !If
+                  - HasRepositoryIds
+                  - - !Sub 'repo:${GitHubRepository}:ref:refs/heads/main'
+                    - !Sub 'repo:${GitHubRepositoryIds}:ref:refs/heads/main'
+                  - - !Sub 'repo:${GitHubRepository}:ref:refs/heads/main'
+      Policies:
+        - PolicyName: ecr-push
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: EcrLogin
+                Effect: Allow
+                Action: ecr:GetAuthorizationToken
+                Resource: '*'
+              - Sid: PushToProjectRepositories
+                Effect: Allow
+                Action:
+                  - ecr:BatchCheckLayerAvailability
+                  - ecr:BatchGetImage
+                  - ecr:CompleteLayerUpload
+                  - ecr:DescribeImages
+                  - ecr:InitiateLayerUpload
+                  - ecr:PutImage
+                  - ecr:UploadLayerPart
+                Resource:
+                  - !GetAtt BackendRepository.Arn
+                  - !GetAtt FrontendRepository.Arn
+
+  # ------------------------------------------------------------------ IAM: deploy role
+  # Assumed by stage 12 and the manual rollback workflow - only from jobs that run
+  # in the protected GitHub environment "production".
+  DeployRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub '${Project}-github-deploy'
+      Description: GitHub Actions (environment production) - rolling deploy via ASG instance refresh
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: !If
+                - ShouldCreateOidcProvider
+                - !Ref GitHubOidcProvider
+                - !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com'
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+                token.actions.githubusercontent.com:sub: !If
+                  - HasRepositoryIds
+                  - - !Sub 'repo:${GitHubRepository}:environment:production'
+                    - !Sub 'repo:${GitHubRepositoryIds}:environment:production'
+                  - - !Sub 'repo:${GitHubRepository}:environment:production'
+      Policies:
+        - PolicyName: rolling-deploy
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: ImageTagParameters
+                Effect: Allow
+                Action: [ssm:GetParameter, ssm:PutParameter]
+                Resource: !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${Project}/*'
+              - Sid: InstanceRefreshOnProjectAsgOnly
+                Effect: Allow
+                Action: [autoscaling:StartInstanceRefresh, autoscaling:CancelInstanceRefresh]
+                Resource: !Sub 'arn:${AWS::Partition}:autoscaling:${AWS::Region}:${AWS::AccountId}:autoScalingGroup:*:autoScalingGroupName/${Project}-asg'
+              - Sid: ReadOnlyDescribe # Describe* actions do not support resource-level permissions
+                Effect: Allow
+                Action:
+                  - autoscaling:DescribeAutoScalingGroups
+                  - autoscaling:DescribeInstanceRefreshes
+                  - autoscaling:DescribeScalingActivities
+                  - elasticloadbalancing:DescribeTargetGroups
+                  - elasticloadbalancing:DescribeTargetHealth
+                Resource: '*'
+              - Sid: VerifyImageTags
+                Effect: Allow
+                Action: ecr:DescribeImages
+                Resource:
+                  - !GetAtt BackendRepository.Arn
+                  - !GetAtt FrontendRepository.Arn
+
+  # ------------------------------------------------------------------ Budget
+  MonthlyBudget:
+    Type: AWS::Budgets::Budget
+    Properties:
+      Budget:
+        BudgetName: !Sub '${Project}-monthly'
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit:
+          Amount: !Ref MonthlyBudgetUsd
+          Unit: USD
+      NotificationsWithSubscribers:
+        - Notification:
+            NotificationType: ACTUAL
+            ComparisonOperator: GREATER_THAN
+            Threshold: 50
+            ThresholdType: PERCENTAGE
+          Subscribers:
+            - SubscriptionType: EMAIL
+              Address: !Ref BudgetEmail
+        - Notification:
+            NotificationType: ACTUAL
+            ComparisonOperator: GREATER_THAN
+            Threshold: 80
+            ThresholdType: PERCENTAGE
+          Subscribers:
+            - SubscriptionType: EMAIL
+              Address: !Ref BudgetEmail
+        - Notification:
+            NotificationType: FORECASTED
+            ComparisonOperator: GREATER_THAN
+            Threshold: 100
+            ThresholdType: PERCENTAGE
+          Subscribers:
+            - SubscriptionType: EMAIL
+              Address: !Ref BudgetEmail
+
+Outputs:
+  CiRoleArn:
+    Value: !GetAtt CiRole.Arn
+  DeployRoleArn:
+    Value: !GetAtt DeployRole.Arn
+  BackendRepositoryUri:
+    Value: !GetAtt BackendRepository.RepositoryUri
+  FrontendRepositoryUri:
+    Value: !GetAtt FrontendRepository.RepositoryUri
+  RegistryHost:
+    Value: !Sub '${AWS::AccountId}.dkr.ecr.${AWS::Region}.amazonaws.com'
