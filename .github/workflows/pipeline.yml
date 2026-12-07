@@ -152,7 +152,7 @@ jobs:
           if [ -f coverage/coverage-summary.json ]; then
             node -e "const s=require('./coverage/coverage-summary.json').total;console.log('| ${{ matrix.service }} | lines '+s.lines.pct+'% | branches '+s.branches.pct+'% |')" >> "$GITHUB_STEP_SUMMARY"
           fi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: coverage-${{ matrix.service }}
           path: services/${{ matrix.service }}/coverage/lcov.info
@@ -232,7 +232,7 @@ jobs:
             "services/${SERVICE}"
           docker image ls "linkly-${SERVICE}"
           docker save -o "/tmp/linkly-${SERVICE}.tar" "linkly-${SERVICE}:${GITHUB_SHA}"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: image-${{ matrix.service }}
           path: /tmp/linkly-${{ matrix.service }}.tar
